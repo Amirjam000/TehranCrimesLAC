@@ -1,0 +1,106 @@
+name: Build Tehran Crimes LAC Native Android APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Accept Android SDK Licenses & Verify Build Tools
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34" || true
+
+      - name: Install Godot 4.3-stable & Android Export Templates
+        run: |
+          GODOT_VER="4.3-stable"
+          wget -q "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip
+          sudo mv "Godot_v${GODOT_VER}_linux.x86_64" /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          rm -f godot.zip
+
+          wget -q "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_export_templates.tpz" -O templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          unzip -q templates.tpz -d "$HOME/.local/share/godot/export_templates/4.3.stable"
+          if [ -d "$HOME/.local/share/godot/export_templates/4.3.stable/templates" ]; then
+            mv "$HOME/.local/share/godot/export_templates/4.3.stable/templates/"* "$HOME/.local/share/godot/export_templates/4.3.stable/"
+            rmdir "$HOME/.local/share/godot/export_templates/4.3.stable/templates"
+          fi
+          rm -f templates.tpz
+
+      - name: Generate Debug Keystore & Godot Android Editor Settings
+        run: |
+          mkdir -p "$HOME/.config/godot" "$HOME/.android"
+          keytool -genkeypair -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -alias androiddebugkey \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass android \
+            -keypass android \
+            -dname "CN=TehranCrimesLAC,O=TehranCrimes,C=IR" || true
+
+          cat <<EOF > "$HOME/.config/godot/editor_settings-4.tres"
+          [godot_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+      - name: Import Assets & Validate Godot 4 Project
+        run: |
+          godot --headless --path . --import --quit
+
+      - name: Export Native Android APK
+        run: |
+          mkdir -p build
+          godot --headless --verbose --path . --export-debug "Android" "build/TehranCrimesLAC-v1.0.0.apk"
+          ls -lh build/TehranCrimesLAC-v1.0.0.apk
+
+      - name: Upload Native Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TehranCrimesLAC-Native-Android-APK
+          path: build/TehranCrimesLAC-v1.0.0.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        with:
+          tag_name: v1.0.0
+          name: "Tehran Crimes LAC v1.0.0 — Native 3D Android APK"
+          body: |
+            نسخه کامل **بازی سه‌بعدی نیتیو اندروید (موتور Godot 4.3 + گرافیک PBR + سایه واقعی + Bloom/ACES)** بر اساس **Los Angeles Crimes (LAC)**:
+            - **شهر بزرگ تهران**: برج میلاد، میدان آزادی، فرودگاه مهرآباد، استادیوم فوتبال LAC، ۲ گاراژ تیونینگ، اتوبان‌ها و کوه‌های البرز
+            - **۲ اسپاون مجزا**: میدان آزادی و برج میلاد
+            - **۱۳ وسیله نقلیه با فیزیک واقعی تعلیق چرخ‌ها (`VehicleBody3D`)**: پراید ۱۳۱، پیکان جوانان، سمند LX، پژو پارس ELX، دنا پلاس توربو، نیسان آبی، تاکسی، پلیس، موتور هوندا ۱۲۵، ریس ۱۰۰۰، کراس ۲۵۰، **هلیکوپتر Bell-412** و **هواپیمای کوچک سسنا**
+            - **تیونینگ و تقویت قطعات**: موتور، توربو، ترمز، زره، کمک‌فنر، رنگ بدنه متالیک، نئون زیر ماشین و اسپویلر
+            - **مشت و لگد کمبو، راگدول، اسلوموشن، ۹ تفنگ متنوع، ۶ کاراکتر، گوشی LAC و ۵ مود بازی**
+            - **اسکن خودکار رنج وای‌فای و مولتی‌پلیر LAN + API روی پورت 7000**
+          files: build/TehranCrimesLAC-v1.0.0.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
